@@ -31,6 +31,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
+    @ExceptionHandler(EmptyPortfolioException.class)
+    public ResponseEntity<ApiError> handleEmptyPortfolio(EmptyPortfolioException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
     /** Bean Validation failures on a {@code @Valid @RequestBody}. Lists every failing field. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
