@@ -35,3 +35,6 @@ build/
 ### Local working notes (not published) ###
 CLAUDE.md
 docs/
+
+### Persistent profile database files ###
+data/

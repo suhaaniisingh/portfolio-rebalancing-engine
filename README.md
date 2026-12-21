@@ -67,7 +67,19 @@ cd portfolio-rebalancing-engine
 
 On Windows, use `mvnw.cmd` instead of `./mvnw`.
 
-The database is in-memory H2, so it's created and seeded fresh on every start. To browse it, open the **H2 console** at http://localhost:8080/h2-console with JDBC URL `jdbc:h2:mem:portfolio`, user `sa` and an empty password.
+By default the database is in-memory H2, so it's created and seeded fresh on every start. Anyone can clone and run the project with no setup, and every run starts from the same demo data. To browse it, open the **H2 console** at http://localhost:8080/h2-console with JDBC URL `jdbc:h2:mem:portfolio`, user `sa` and an empty password.
+
+### Optional: keep data between restarts
+
+An audit trail that disappears on restart isn't much of an audit trail, so there's an optional `persistent` profile that stores the database in a local file (`./data/`):
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=persistent
+```
+
+The demo data is loaded only the first time, when the database is empty. After that, executed trades and the audit log survive restarts. Delete the `data/` folder to start fresh. In the H2 console, use JDBC URL `jdbc:h2:file:./data/portfolio`.
+
+All data access goes through Spring Data JPA, so moving to a production database such as PostgreSQL is a configuration change, not a code change.
 
 ### Seed data
 
