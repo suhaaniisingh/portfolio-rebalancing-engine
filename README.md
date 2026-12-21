@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/suhaaniisingh/portfolio-rebalancing-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/suhaaniisingh/portfolio-rebalancing-engine/actions/workflows/ci.yml)
 
-A Java 17 + Spring Boot 3 backend for a financial advisor. It checks whether a client's portfolio has drifted from its target mix, proposes the trades needed to rebalance it, and runs every proposed trade through a pre-trade compliance check before anything is executed.
+A Java 17 + Spring Boot 3 backend for a financial advisor. It checks whether a client's portfolio has drifted from its target mix, proposes the trades needed to rebalance it, runs every proposed trade through a pre-trade compliance check, executes only the approved trades, and records every trade in an append-only audit log.
 
 ## The workflow
 
@@ -13,11 +13,17 @@ flowchart LR
     C --> D[PreTradeComplianceService<br/>runs every rule on every trade]
     D --> E[APPROVED]
     D --> F[FLAGGED<br/>+ violations]
+    E --> G[Executed<br/>holdings updated]
+    F --> H[Not executed]
+    G --> I[(Audit log<br/>every trade)]
+    H --> I
 ```
 
 1. **Drift detected.** Each client has a risk profile that sets a target asset mix. The app values the portfolio and compares the current % in each asset class with the target.
 2. **Trades proposed.** The `RebalancingEngine` proposes the BUY and SELL trades that would bring every class back to its target. It only proposes trades; it doesn't judge them.
 3. **Pre-trade compliance check.** The `PreTradeComplianceService` runs every compliance rule against every proposed trade. A trade is **APPROVED** if no rule is violated, otherwise **FLAGGED** with every violation listed in plain English.
+4. **Execution.** On request, only the APPROVED trades are applied to the client's holdings, all in one database transaction.
+5. **Audit log.** Every trade from an execution, approved or flagged, is written to an append-only audit log that is never updated or deleted.
 
 The two parts are separate components with one job each, and neither knows about the other.
 
@@ -87,6 +93,8 @@ The database is in-memory H2, so it's created and seeded fresh on every start. T
 | `DELETE` | `/api/clients/{id}/holdings/{holdingId}` | Remove a holding |
 | `GET` | `/api/clients/{id}/allocation` | Current % vs target % and drift per asset class, plus total value |
 | `POST` | `/api/clients/{id}/rebalance/preview` | Proposed trades with compliance status. **Changes nothing** |
+| `POST` | `/api/clients/{id}/rebalance/execute` | Applies only APPROVED trades, in one transaction, and audits every trade |
+| `GET` | `/api/clients/{id}/audit-log` | Every audited trade for the client, newest first |
 
 ### Example requests
 
@@ -139,6 +147,42 @@ curl -X POST http://localhost:8080/api/clients/1/rebalance/preview
 
 The engine proposed buying more of the client's only equity holding. Compliance caught that it's too risky for a conservative client.
 
+**Execute the rebalance, then read the audit log**
+
+```bash
+curl -X POST http://localhost:8080/api/clients/1/rebalance/execute
+```
+
+```json
+{
+  "clientId": 1,
+  "riskProfile": "CONSERVATIVE",
+  "executedCount": 1,
+  "flaggedCount": 1,
+  "trades": [
+    { "ticker": "FIGOV", "side": "SELL", "quantity": 73.0954, "amount": 1761.60, "status": "APPROVED", "violations": [] },
+    { "ticker": "EQGRO", "side": "BUY",  "quantity": 20.9298, "amount": 1850.19, "status": "FLAGGED",
+      "violations": [ { "ruleName": "SUITABILITY", "message": "Product risk 4 exceeds max 2 for CONSERVATIVE client." } ] }
+  ]
+}
+```
+
+FIGOV drops from 300 to 226.9046 units. EQGRO stays at 10, because the flagged buy was not executed.
+
+```bash
+curl http://localhost:8080/api/clients/1/audit-log
+```
+
+```json
+[
+  { "id": 2, "ticker": "EQGRO", "side": "BUY", "quantity": 20.9298, "status": "FLAGGED",
+    "violations": [ { "ruleName": "SUITABILITY", "message": "Product risk 4 exceeds max 2 for CONSERVATIVE client." } ],
+    "createdAt": "2026-12-21T02:45:59.673959Z" },
+  { "id": 1, "ticker": "FIGOV", "side": "SELL", "quantity": 73.0954, "status": "APPROVED",
+    "violations": [], "createdAt": "2026-12-21T02:45:59.665286Z" }
+]
+```
+
 **Create a client and add a holding**
 
 ```bash
@@ -169,7 +213,7 @@ curl -X POST http://localhost:8080/api/clients \
 
 | Status | When |
 |---|---|
-| 400 | Validation failure, malformed JSON, invalid enum, or rebalancing/allocation on an empty portfolio |
+| 400 | Validation failure, malformed JSON, invalid enum, or allocation/preview/execute on an empty portfolio |
 | 404 | Client, product (ticker) or holding not found |
 
 ## Key design decisions
@@ -184,7 +228,13 @@ The `RebalancingEngine` only proposes trades, and the `PreTradeComplianceService
 Every rule implements `ComplianceRule` and is a Spring `@Component`. The service asks Spring for a `List<ComplianceRule>` and runs all of them, without knowing which rules exist. Adding a rule means writing one new class: no changes to the service or the rebalancer (the open/closed principle). Each rule receives a `ComplianceContext` (the client and their holdings), so rules that need the whole portfolio fit the same interface. Every rule runs on every trade, so the advisor sees all problems at once.
 
 **Preview doesn't change any data.**
-In wealth management, an advisor reviews proposed trades and their compliance results *before* anything is executed. The preview is a read-only transaction, so it can be called any number of times safely. Executing approved trades would be a separate, deliberate step.
+In wealth management, an advisor reviews proposed trades and their compliance results *before* anything is executed. The preview is a read-only transaction, so it can be called any number of times safely. Executing is a separate, deliberate request.
+
+**Execution is all-or-nothing, and only approved trades run.**
+`execute` re-runs the same engine and compliance steps as `preview` (one shared method), then applies the APPROVED trades and writes the audit entries inside a single `@Transactional` method. If anything fails part-way, every holding change and audit entry is rolled back, so a client can never end up half-rebalanced. The server recomputes the trades itself rather than accepting them from the request, so a caller can't execute a trade that compliance never saw.
+
+**The audit log is append-only.**
+`AuditEntry` has no setters, every column is non-updatable, and Hibernate's `@Immutable` ignores any attempted update. `AuditEntryRepository` extends Spring Data's bare `Repository` interface instead of `JpaRepository`, so it exposes only `save` and a query: there is no delete method to call. Each entry stores the ticker as text rather than a link to the product, so the record stays accurate even if the catalogue changes.
 
 **Other choices.**
 Controllers return DTOs, never JPA entities, so the API is independent of the database schema. A single `@RestControllerAdvice` gives every error the same JSON shape. Allocation and rebalancing share one `PortfolioValuation` class so their numbers always agree.
@@ -236,6 +286,7 @@ classDiagram
 
     class RebalancingService {
         preview(Long clientId) RebalancePreviewResponse
+        execute(Long clientId) RebalanceExecutionResponse
     }
     class RebalancingEngine {
         propose(Client, List~Holding~, List~Product~) List~ProposedTrade~
@@ -295,6 +346,19 @@ classDiagram
     PreTradeComplianceService ..> ComplianceResult : creates
     ComplianceResult --> ProposedTrade
     ComplianceResult --> "*" Violation
+
+    class AuditEntry {
+        <<immutable>>
+        Long id
+        String ticker
+        TradeSide side
+        BigDecimal quantity
+        ComplianceStatus status
+        List~AuditViolation~ violations
+        Instant createdAt
+    }
+    AuditEntry "*" --> "1" Client
+    RebalancingService ..> AuditEntry : records
 ```
 
 ## Project structure
@@ -313,7 +377,7 @@ src/main/java/com/portfolio/engine
 
 ## Tests
 
-`./mvnw test` runs 26 tests, also run by GitHub Actions on every push:
+`./mvnw test` runs 31 tests, also run by GitHub Actions on every push:
 
 - **`RebalancingEngineTest`**: on target, within tolerance (including exactly 5 points), proportional sells, lowest-risk buys from holdings and from the catalogue, rounding down, empty portfolio.
 - **`SuitabilityRuleTest`**: above max, equal to max (boundary), sells.
@@ -321,3 +385,4 @@ src/main/java/com/portfolio/engine
 - **`PreTradeComplianceServiceTest`**: with mocked rules: approved, flagged, multiple violations listed.
 - **`ClientControllerTest`** (MockMvc): 201, 400 and 404 responses.
 - **`RebalancePreviewIntegrationTest`**: the full flow on seed data, and that preview doesn't change holdings.
+- **`RebalanceExecutionIntegrationTest`**: flagged trades aren't applied, every trade gets an audit entry, a fully sold position is removed, an on-target client executes and logs nothing. Each test rolls back so it can't affect the others.
