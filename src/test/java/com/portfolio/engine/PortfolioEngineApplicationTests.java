@@ -25,7 +25,7 @@ class PortfolioEngineApplicationTests {
     void contextLoadsAndSeedDataIsPresent() {
         assertThat(productRepository.count()).isEqualTo(8);
         assertThat(productRepository.findByTicker("EQLOW")).isPresent();
-        assertThat(clientRepository.count()).isEqualTo(3);
-        assertThat(holdingRepository.count()).isEqualTo(9);
+        assertThat(clientRepository.count()).isEqualTo(4);
+        assertThat(holdingRepository.count()).isEqualTo(13);
     }
 }

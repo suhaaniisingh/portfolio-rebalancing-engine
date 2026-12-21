@@ -41,6 +41,7 @@ These live in the [`RiskProfile`](src/main/java/com/portfolio/engine/model/RiskP
 
 **Compliance rules** ([`compliance`](src/main/java/com/portfolio/engine/compliance) package):
 - **`SuitabilityRule`**: a BUY is a violation if the product's risk rating is above the client's max. A SELL is never a violation, because selling lowers exposure.
+- **`ConcentrationRule`**: a BUY is a violation if, after the trade, that one product would be more than **40%** of the client's portfolio. The portfolio total is treated as unchanged, because a rebalance moves money between products rather than adding new money. Added as a single new class, with no changes to the compliance service or the engine.
 
 ## Tech stack
 
@@ -64,13 +65,14 @@ The database is in-memory H2, so it's created and seeded fresh on every start. T
 
 ### Seed data
 
-[`data.sql`](src/main/resources/data.sql) loads 8 fictional products (4 equity, 3 fixed income, 1 cash, risk ratings 1–5) and three demo clients, each showing a different outcome:
+[`data.sql`](src/main/resources/data.sql) loads 8 fictional products (4 equity, 3 fixed income, 1 cash, risk ratings 1–5) and four demo clients, each showing a different outcome:
 
 | id | Client | Profile | Rebalance preview |
 |---|---|---|---|
-| 1 | Avery Morgan | CONSERVATIVE | Drifted. SELL FIGOV is approved; BUY EQGRO is **flagged** (risk 4 > max 2) |
+| 1 | Avery Morgan | CONSERVATIVE | Drifted. SELL FIGOV is approved; BUY EQGRO is **flagged by suitability** (risk 4 > max 2) |
 | 2 | Jordan Blake | BALANCED | On target, so no trades |
-| 3 | Sam Rivera | GROWTH | Drifted. All three trades are **approved** (the EQGRO buy is risk 4 = max 4) |
+| 3 | Sam Rivera | GROWTH | Drifted. Three SELLs and a BUY of FIGOV, all **approved** |
+| 4 | Casey Lin | BALANCED | Drifted. SELL FICOR is approved; BUY EQIDX is **flagged by concentration** (would be 60% of the portfolio) |
 
 ## API
 
@@ -256,6 +258,7 @@ classDiagram
         check(ProposedTrade, ComplianceContext) Optional~Violation~
     }
     class SuitabilityRule
+    class ConcentrationRule
     class ComplianceContext {
         <<record>>
         Client client
@@ -287,6 +290,7 @@ classDiagram
 
     PreTradeComplianceService o-- "1..*" ComplianceRule
     ComplianceRule <|.. SuitabilityRule
+    ComplianceRule <|.. ConcentrationRule
     ComplianceRule ..> ComplianceContext
     PreTradeComplianceService ..> ComplianceResult : creates
     ComplianceResult --> ProposedTrade
@@ -309,10 +313,11 @@ src/main/java/com/portfolio/engine
 
 ## Tests
 
-`./mvnw test` runs 22 tests, also run by GitHub Actions on every push:
+`./mvnw test` runs 26 tests, also run by GitHub Actions on every push:
 
 - **`RebalancingEngineTest`**: on target, within tolerance (including exactly 5 points), proportional sells, lowest-risk buys from holdings and from the catalogue, rounding down, empty portfolio.
 - **`SuitabilityRuleTest`**: above max, equal to max (boundary), sells.
+- **`ConcentrationRuleTest`**: above 40%, exactly 40% (boundary), a product not yet held, sells.
 - **`PreTradeComplianceServiceTest`**: with mocked rules: approved, flagged, multiple violations listed.
 - **`ClientControllerTest`** (MockMvc): 201, 400 and 404 responses.
 - **`RebalancePreviewIntegrationTest`**: the full flow on seed data, and that preview doesn't change holdings.

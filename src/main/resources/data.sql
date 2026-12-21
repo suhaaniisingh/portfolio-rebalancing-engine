@@ -32,10 +32,21 @@ INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM cl
 INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Jordan Blake'), (SELECT id FROM product WHERE ticker = 'FICOR'), 176.0000);
 INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Jordan Blake'), (SELECT id FROM product WHERE ticker = 'CASHX'), 10.0000);
 
--- 3. GROWTH, drifted, all trades compliant.
---    Equity ~49.4% (target 85) -> BUY EQGRO, risk 4 = max 4 (boundary) -> APPROVED.
---    Fixed income ~39.4% (target 15) -> SELL FIHYD. Cash ~11.2% (target 0) -> SELL CASHX.
+-- 3. GROWTH, drifted, all trades compliant (suitability and concentration).
+--    Equity ~90.7% (target 85) -> SELL EQIDX and EQGRO proportionally.
+--    Fixed income ~3.6% (target 15) -> BUY FIGOV, risk 1, ends at 15% of portfolio -> APPROVED.
+--    Cash ~5.7% (target 0) -> SELL all CASHX.
 INSERT INTO client (name, risk_profile, created_at) VALUES ('Sam Rivera', 'GROWTH', CURRENT_TIMESTAMP);
-INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'EQGRO'), 50.0000);
-INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'FIHYD'), 200.0000);
-INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'CASHX'), 20.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'EQIDX'), 240.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'EQGRO'), 40.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'FIGOV'), 20.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Sam Rivera'), (SELECT id FROM product WHERE ticker = 'CASHX'), 15.0000);
+
+-- 4. BALANCED, drifted, with a concentration problem.
+--    Equity ~19.1% (target 60) -> BUY EQIDX. Risk 3 = max 3 passes suitability, but EQIDX
+--    would become ~60% of the portfolio, above the 40% limit -> FLAGGED.
+--    Fixed income ~75.5% (target 35) -> SELL FICOR. Cash ~5.4% (target 5) -> within tolerance.
+INSERT INTO client (name, risk_profile, created_at) VALUES ('Casey Lin', 'BALANCED', CURRENT_TIMESTAMP);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Casey Lin'), (SELECT id FROM product WHERE ticker = 'EQIDX'), 50.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Casey Lin'), (SELECT id FROM product WHERE ticker = 'FICOR'), 350.0000);
+INSERT INTO holding (client_id, product_id, quantity) VALUES ((SELECT id FROM client WHERE name = 'Casey Lin'), (SELECT id FROM product WHERE ticker = 'CASHX'), 10.0000);
