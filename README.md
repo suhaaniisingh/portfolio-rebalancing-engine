@@ -4,6 +4,10 @@
 
 A Java 17 + Spring Boot 3 backend for a financial advisor. It checks whether a client's portfolio has drifted from its target mix, proposes the trades needed to rebalance it, runs every proposed trade through a pre-trade compliance check, executes only the approved trades, and records every trade in an append-only audit log.
 
+A small React dashboard in [`frontend/`](frontend) shows each client's allocation and a rebalance preview with the compliance result for every trade.
+
+![Dashboard showing a CONSERVATIVE client's allocation with drift highlighted, and a rebalance preview with one approved SELL and one BUY flagged by the suitability rule](screenshots/dashboard.png)
+
 ## The workflow
 
 ```mermaid
@@ -53,6 +57,8 @@ These live in the [`RiskProfile`](src/main/java/com/portfolio/engine/model/RiskP
 
 Java 17 · Spring Boot 3.5 (Web, Data JPA, Validation) · H2 in-memory database · Maven (via the Maven Wrapper) · JUnit 5, Mockito, MockMvc · GitHub Actions
 
+Dashboard: React 19 · TypeScript · Vite · plain CSS (no UI libraries)
+
 ## How to run
 
 You need **Java 17+**. Nothing else needs installing, because the Maven Wrapper downloads Maven on first run.
@@ -91,6 +97,33 @@ All data access goes through Spring Data JPA, so moving to a production database
 | 2 | Jordan Blake | BALANCED | On target, so no trades |
 | 3 | Sam Rivera | GROWTH | Drifted. Three SELLs and a BUY of FIGOV, all **approved** |
 | 4 | Casey Lin | BALANCED | Drifted. SELL FICOR is approved; BUY EQIDX is **flagged by concentration** (would be 60% of the portfolio) |
+
+## Dashboard (front end)
+
+A single-page React + TypeScript app that uses the API above. It doesn't need any endpoints of its own. You also need **Node.js 20.19+** to run it.
+
+Run the back end and front end together, in two terminals:
+
+```bash
+# Terminal 1: the API on http://localhost:8080
+./mvnw spring-boot:run
+
+# Terminal 2: the dashboard on http://localhost:5173
+cd frontend
+npm install        # first time only
+npm run dev
+```
+
+Then open http://localhost:5173. The dashboard has:
+
+- **Client picker:** a dropdown of clients from `GET /api/clients`.
+- **Allocation:** current %, target % and drift per asset class from `GET /api/clients/{id}/allocation`. Drift beyond the 5-point tolerance is highlighted, since that's what triggers the engine to trade.
+- **Rebalance preview:** the *Preview rebalance* button calls `POST /api/clients/{id}/rebalance/preview` and lists the proposed trades (ticker, side, quantity, amount) with an APPROVED/FLAGGED badge and the violation messages for flagged trades.
+- **Loading, empty-portfolio and error states:** for example, a client with no holdings shows the API's own message, and a stopped back end shows *"Can't reach the API"*.
+
+The browser blocks a page on `localhost:5173` from calling an API on `localhost:8080` unless the API opts in. [`CorsConfig`](src/main/java/com/portfolio/engine/CorsConfig.java) allows only the origins listed in `app.cors.allowed-origins` (by default just the dashboard). It was the only backend change the dashboard needed. To point the dashboard at a different API, set `VITE_API_BASE_URL`.
+
+**How it's structured.** All HTTP calls go through one function in [`api.ts`](frontend/src/api.ts), which turns the backend's `{status, message, timestamp}` errors into an `ApiError`, so components show the server's own message. State flows down from `App`, which loads the client list and holds the selected client id. `App` renders `ClientDashboard` with `key={clientId}`, so switching client mounts a fresh dashboard: it loads that client's allocation and drops the previous client's preview. `AllocationTable` and `TradesTable` only display the props they're given. Each API call's state is an `AsyncState` union (`idle | loading | success | error`), so TypeScript won't let a component read the data before the call has succeeded.
 
 ## API
 
@@ -385,16 +418,23 @@ src/main/java/com/portfolio/engine
 ├── model         JPA entities, enums, PortfolioValuation
 ├── dto           Request/response records
 └── exception     Custom exceptions + GlobalExceptionHandler
+
+frontend/src
+├── api.ts        Every HTTP call, and ApiError
+├── types.ts      TypeScript mirrors of the backend DTOs
+├── App.tsx       Loads clients, holds the selected client
+└── components    ClientPicker, ClientDashboard, AllocationTable, TradesTable, StatusMessage
 ```
 
 ## Tests
 
-`./mvnw test` runs 31 tests, also run by GitHub Actions on every push:
+`./mvnw test` runs 33 tests, also run by GitHub Actions on every push:
 
 - **`RebalancingEngineTest`**: on target, within tolerance (including exactly 5 points), proportional sells, lowest-risk buys from holdings and from the catalogue, rounding down, empty portfolio.
 - **`SuitabilityRuleTest`**: above max, equal to max (boundary), sells.
 - **`ConcentrationRuleTest`**: above 40%, exactly 40% (boundary), a product not yet held, sells.
 - **`PreTradeComplianceServiceTest`**: with mocked rules: approved, flagged, multiple violations listed.
 - **`ClientControllerTest`** (MockMvc): 201, 400 and 404 responses.
+- **`CorsConfigTest`** (MockMvc): the dashboard's origin is allowed and any other origin is refused.
 - **`RebalancePreviewIntegrationTest`**: the full flow on seed data, and that preview doesn't change holdings.
 - **`RebalanceExecutionIntegrationTest`**: flagged trades aren't applied, every trade gets an audit entry, a fully sold position is removed, an on-target client executes and logs nothing. Each test rolls back so it can't affect the others.
