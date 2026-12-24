@@ -57,7 +57,7 @@ These live in the [`RiskProfile`](src/main/java/com/portfolio/engine/model/RiskP
 
 Java 17 · Spring Boot 3.5 (Web, Data JPA, Validation) · H2 in-memory database · Maven (via the Maven Wrapper) · JUnit 5, Mockito, MockMvc · GitHub Actions
 
-Dashboard: React 19 · TypeScript · Vite · plain CSS (no UI libraries)
+Dashboard: React 19 · TypeScript · Vite · plain CSS (no UI libraries) · Vitest + React Testing Library
 
 ## How to run
 
@@ -112,6 +112,9 @@ Run the back end and front end together, in two terminals:
 cd frontend
 npm install        # first time only
 npm run dev
+
+# Front end tests (no backend needed)
+npm test
 ```
 
 Then open http://localhost:5173. The dashboard has:
@@ -438,3 +441,11 @@ frontend/src
 - **`CorsConfigTest`** (MockMvc): the dashboard's origin is allowed and any other origin is refused.
 - **`RebalancePreviewIntegrationTest`**: the full flow on seed data, and that preview doesn't change holdings.
 - **`RebalanceExecutionIntegrationTest`**: flagged trades aren't applied, every trade gets an audit entry, a fully sold position is removed, an on-target client executes and logs nothing. Each test rolls back so it can't affect the others.
+
+`cd frontend && npm test` runs 24 front end tests with Vitest and React Testing Library. They render components into a simulated browser DOM and stub the `api` module, so no backend is needed. They query by what a user sees (roles, labels, text) rather than component internals. GitHub Actions runs them with lint and a type-checked build, in a separate job from the backend tests.
+
+- **`api.test.ts`**: correct URL and method, the server's error message is passed through, non-JSON error bodies, an unreachable backend.
+- **`AllocationTable.test.tsx`**: values and total shown, drift beyond 5 points highlighted as over/underweight, within tolerance not highlighted, exactly 5 points not highlighted (boundary, matching the engine).
+- **`TradesTable.test.tsx`**: trade details, APPROVED badge with no violations, FLAGGED badge with its message, several violations all listed.
+- **`ClientDashboard.test.tsx`**: loading then allocation, empty portfolio (400) shown as a message without a preview button, other errors, preview on click, button disabled while running, no trades needed, preview failure.
+- **`App.test.tsx`**: clients loaded and the first selected, switching client reloads the allocation and clears the old preview, clients failing to load, no clients.
